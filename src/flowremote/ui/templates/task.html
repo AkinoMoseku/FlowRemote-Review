@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}{{ task.id }} - FlowRemote{% endblock %}
+{% block content %}
+<a class="back" href="/">&larr; All tasks</a>
+<div class="page-head">
+  <p class="eyebrow">{{ task.id }} · {{ task.status_label }}</p>
+  <h1>{{ task.workflow }}</h1>
+  <p class="sub">{{ task.source_file }} · {{ task.source_location }}</p>
+</div>
+{% if error %}<p class="alert">{{ error }}</p>{% endif %}
+{% if task.status in ('ready', 'validating') %}
+<div class="upload-card">
+  <h2>{{ 'Workbook uploaded' if task.status == 'ready' else 'Validation in progress' }}</h2>
+  <p><strong>{{ task.batch_size }}</strong> data rows{% if upload %} in {{ upload.worksheet }}{% endif %}</p>
+  <p class="muted">The original Excel file is saved. Order validation and analysis have not
+    completed, so no passed records or exceptions are available yet.</p>
+  {% if upload %}<a class="btn-gate" href="/tasks/{{ task.id }}/source">Download original Excel</a>{% endif %}
+  {% if upload and task.status == 'ready' %}
+  <form method="post" action="/tasks/{{ task.id }}/validate">
+    <button class="btn-gate" type="submit">Validate uploaded orders</button>
+  </form>
+  <p class="small"><a href="/orders-template.xlsx">Download order template</a> if your file needs different headers.</p>
+  {% endif %}
+</div>
+{% else %}
+{% if validation %}
+<section class="panel validation-panel" data-guide-section="validation-summary">
+  <h2>Analysis of your uploaded orders</h2>
+  <p class="small muted">{{ upload.worksheet }} · Headers on Excel row {{ validation.header_row }} ·
+    Checked {{ validation.validated_at }} · {{ validation.rule_version }}</p>
+  <p>{{ task.batch_size }} orders checked · {{ task.passed }} passed · {{ task.flagged }} flagged orders ·
+    {{ validation.issue_count }} issues found.</p>
+  <div class="issue-summary">
+    {% for code, count in validation.summary.items() %}
+    <span class="badge badge-state">{{ code|replace('_', ' ') }}: {{ count }}</span>
+    {% endfor %}
+  </div>
+  <p class="small muted">Initial findings from rule checks. One order can have several issues.
+    Suggestions are calculated from your values; customer IDs are never guessed.</p>
+  <a href="/tasks/{{ task.id }}/source">Download original Excel</a>
+</section>
+{% else %}
+<p class="notice">Demonstration task: these records and suggestions were seeded for the prototype.</p>
+{% endif %}
+<div class="stats stats-wide" data-guide-section="task-stats">
+  <div><span class="n">{{ task.batch_size }}</span><span class="l">input</span></div>
+  <div><span class="n">{{ task.passed }}</span><span class="l">passed</span></div>
+  <div><span class="n">{{ task.flagged }}</span><span class="l">flagged</span></div>
+  <div><span class="n">{{ unresolved }}</span><span class="l">unresolved</span></div>
+  <div><span class="n">{{ task.ready }}</span><span class="l">ready to write</span></div>
+</div>
+
+{% if approval %}
+<div class="gate gate-open" data-guide-section="approval-gate">
+  <div>
+    <strong>{% if run and run.status == 'partial' %}Execution stopped early{% else %}Approved{% endif %}</strong>
+    <span class="small muted">{{ approval.approved_count }} records approved by
+      {{ approval.approver_name }} · {{ approval.approved_at }}
+      {%- if run and run.status == 'complete' %} · {{ run.written_count }} written{% endif %}
+      {%- if run and run.status == 'partial' %} · {{ run.written_count }} of {{ run.approved_count }} written{% endif %}</span>
+  </div>
+  <div class="gate-actions">
+    {% if run and run.status == 'executing' %}
+    <a class="btn-gate" href="/tasks/{{ task.id }}/execution">View execution</a>
+    {% elif run %}
+    <a class="btn-gate" href="/tasks/{{ task.id }}/results">View results</a>
+    {% endif %}
+    <span class="badge badge-state">{{ task.status_label }}</span>
+  </div>
+</div>
+{% elif task.status == 'pending_approval' %}
+<div class="gate gate-open" data-guide-section="approval-gate">
+  <div>
+    <strong>Ready for approval</strong>
+    <span class="small muted">Every exception is resolved.</span>
+  </div>
+  <a class="btn-gate" href="/tasks/{{ task.id }}/approval">Open approval</a>
+</div>
+{% elif proceed_enabled %}
+<div class="gate gate-open" data-guide-section="approval-gate">
+  <div>
+    <strong>Proceed to approval</strong>
+    <span class="small muted">Every exception is resolved.</span>
+  </div>
+  <form method="post" action="/tasks/{{ task.id }}/proceed">
+    <button class="btn-gate" type="submit">Proceed</button>
+  </form>
+</div>
+{% else %}
+<div class="gate gate-closed" data-guide-section="approval-gate">
+  <div>
+    <strong>Proceed to approval</strong>
+    <span class="small muted">{{ unresolved }} unresolved exception(s) still block approval.</span>
+  </div>
+  <button class="btn-gate" type="button" disabled>Blocked</button>
+</div>
+{% endif %}
+
+<h2 class="section">Exceptions</h2>
+{% if exceptions %}
+<div class="table-wrap" data-guide-section="exception-review">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Record</th><th>Issue</th><th>Field(s)</th><th>Original</th>
+        <th>Suggestion</th><th>{{ 'Basis' if validation else 'Match' }}</th><th>Status</th><th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in exceptions %}
+      <tr id="exc-{{ item.record_id }}">
+        <td class="mono">{% if item.excel_row %}Excel row {{ item.excel_row }}<br>
+          {{ item.order_id or '(missing order ID)' }}{% else %}{{ item.record_id }}{% endif %}</td>
+        <td>{{ item.issue|replace('_', ' ') }}
+          {% if item.reason %}<p class="small muted issue-reason">{{ item.reason }}</p>{% endif %}</td>
+        <td class="mono small">{{ item.flagged_fields }}</td>
+        <td class="muted">{{ item.original_value }}</td>
+        <td>
+          {% if item.ai_suggestion_items %}
+          <div class="ai-suggestion">
+            <span class="badge badge-ai">AI suggestion</span>
+            {% for change in item.ai_suggestion_items %}
+            <div class="ai-change">
+              <strong>{{ change.value }}</strong>
+              <span class="small muted">{{ change.field }} · {{ change.confidence_label }} confidence</span>
+              <p class="small">{{ change.reason }}</p>
+              {% if change.evidence %}
+              <p class="small muted">Evidence: {{ change.evidence|join(' · ') }}</p>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          {{ item.suggestion or "(none)" }}
+          {% endif %}
+          {% if item.latest_suggestion_run %}
+          <p class="small muted ai-run-status">
+            {{ item.latest_suggestion_status_label }}
+            {%- if item.latest_suggestion_run.model %} · {{ item.latest_suggestion_run.provider }}/{{ item.latest_suggestion_run.model }}{% endif %}
+            {%- if item.latest_suggestion_run.message %} · {{ item.latest_suggestion_run.message }}{% endif %}
+          </p>
+          {% endif %}
+        </td>
+        <td class="small">
+          {% if item.active_suggestion_run %}
+          AI · {{ item.active_suggestion_run.provider }}/{{ item.active_suggestion_run.model or 'default' }}
+          {% elif item.suggestion %}
+          {{ 'Rule-based calculation' if validation else item.confidence_label }}
+          {% else %}
+          Manual correction needed
+          {% endif %}
+        </td>
+        <td><span class="badge badge-{{ item.status }}">{{ item.status_label }}</span></td>
+        <td class="actions">
+          {% if item.status == 'unresolved' %}
+          <form method="post" class="action-form"
+                action="/tasks/{{ task.id }}/exceptions/{{ item.record_id }}/decisions">
+            <input type="hidden" name="decision_id" value="{{ item.decision_id }}">
+            <input type="hidden" name="base_revision" value="{{ item.revision }}">
+            <button class="btn-mini" name="action" value="accept"
+                    {% if not item.suggestion %}disabled title="No suggestion to accept"{% endif %}>Accept</button>
+            <button class="btn-mini btn-mini-skip" name="action" value="skip">Skip</button>
+            {% if item.edit_values %}
+            <details class="order-editor">
+              <summary>Edit order</summary>
+              {% for field, value in item.edit_values.items() %}
+              <label>{{ field }}<input class="mini-input" name="field_{{ field }}" value="{{ value }}"
+                aria-label="{{ field }} for Excel row {{ item.excel_row }}"></label>
+              {% endfor %}
+              <button class="btn-mini" name="action" value="edit">Save &amp; recheck</button>
+            </details>
+            {% else %}
+            <input class="mini-input" type="text" name="value" placeholder="value" size="6"
+                   aria-label="New value for {{ item.record_id }}">
+            <button class="btn-mini" name="action" value="edit">Save</button>
+            {% endif %}
+          </form>
+          <form method="post" class="suggestion-form"
+                action="/tasks/{{ task.id }}/exceptions/{{ item.record_id }}/suggestions">
+            <input type="hidden" name="request_id" value="{{ item.suggestion_request_id }}">
+            <button class="btn-mini btn-mini-ai" type="submit">
+              {{ 'Regenerate AI suggestion' if item.latest_suggestion_run else 'Generate AI suggestion' }}
+            </button>
+          </form>
+          {% else %}
+          <span class="muted small">{{ item.resolved_value or "-" }}
+            {%- if item.reviewer_name %} · {{ item.reviewer_name }}{% endif %}</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if total_pages > 1 %}
+<p class="pagination">{% if page > 1 %}<a href="?page={{ page - 1 }}">Previous</a> · {% endif %}
+  Page {{ page }} of {{ total_pages }} (100 exceptions per page)
+  {% if page < total_pages %} · <a href="?page={{ page + 1 }}">Next</a>{% endif %}</p>
+{% endif %}
+{% else %}
+<p class="muted">No exceptions in this batch.</p>
+{% endif %}
+<p class="note">AI suggestions are advisory and are checked again before Accept writes them.
+  Edit saves your correction{% if validation %} only after all checks pass{% endif %};
+  Skip excludes the order. AI cannot approve or execute a batch.</p>
+{% endif %}
+{% endblock %}

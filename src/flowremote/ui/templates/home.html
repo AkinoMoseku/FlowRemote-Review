@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Tasks - FlowRemote{% endblock %}
+{% block content %}
+<div class="page-head page-head-actions" data-guide-section="dashboard-overview">
+  <div>
+  <h1>Tasks</h1>
+  <p class="sub">{{ "Every task in the workspace (admin view)" if user.role == 'admin' else "Tasks you own" }}</p>
+  </div>
+  <a class="btn-gate" href="/tasks/new">+ New task</a>
+</div>
+{% if tasks %}
+<div class="task-list" data-guide-section="dashboard-tasks">
+  {% for task in tasks %}
+  <a class="task-card" href="/tasks/{{ task.id }}">
+    <div class="task-top">
+      <span class="task-id">{{ task.id }}</span>
+      <span class="badge badge-state">{{ task.status_label }}</span>
+    </div>
+    <h2>{{ task.workflow }}</h2>
+    {% if task.task_mode == 'normalize' %}
+    <p class="task-file">{{ task.source_files or 0 }} source files · multi-source cleanup</p>
+    {% if task.normalize_status in ('uploaded', 'canceled') %}
+    <p class="small muted">{{ 'Batch ready — open to start cleaning.' if task.normalize_status == 'uploaded' else 'Run canceled — open to start again.' }}</p>
+    {% elif task.normalize_status == 'running' %}
+    <p class="small muted">Cleaning in progress — open to follow the live progress.</p>
+    {% else %}
+    <div class="stats">
+      <div><span class="n">{{ task.normalize_raw or 0 }}</span><span class="l">source rows</span></div>
+      <div><span class="n">{{ task.normalize_records or 0 }}</span><span class="l">records</span></div>
+      <div><span class="n">{{ task.normalize_issues or 0 }}</span><span class="l">to confirm</span></div>
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="task-file">{{ task.source_file }} · {{ task.batch_size }} records</p>
+    {% if task.status in ('ready', 'validating') %}
+    <p class="small muted">File saved · {{ 'Awaiting validation' if task.status == 'ready' else 'Validation in progress' }}</p>
+    {% else %}
+    <div class="stats">
+      <div><span class="n">{{ task.passed }}</span><span class="l">passed</span></div>
+      <div><span class="n">{{ task.exceptions }}</span><span class="l">exceptions</span></div>
+      <div><span class="n">{{ task.unresolved }}</span><span class="l">unresolved</span></div>
+    </div>
+    {% endif %}
+    {% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty"><p>No tasks yet. Create a task and upload your first Excel workbook.</p></div>
+{% endif %}
+{% endblock %}
